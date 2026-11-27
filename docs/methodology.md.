@@ -1,0 +1,172 @@
+# Methodology
+
+## 1. Problem Understanding
+
+The Madinah Ethical AI Competition focuses on estimating missing crowd-count values collected from multiple CCTV cameras.
+
+The dataset contains numerical observations recorded over time. The challenge is not the same for every missing value, since some gaps involve future predictions, while others involve cameras that are completely hidden or temporarily unavailable.
+
+The task is divided into four scenarios:
+
+- **Forecast:** Predicting crowd counts from 1 to 15 minutes ahead for visible cameras.
+- **Hidden:** Estimating counts for cameras hidden throughout a recording.
+- **Hidden-Future:** Predicting future counts for a hidden camera using information available up to the current minute.
+- **Missing:** Estimating counts during temporary camera dropouts lasting 5–20 minutes.
+
+Because each scenario has different data availability, separate prediction approaches were used.
+
+## 2. Data Preparation
+
+The training and test data were organized into separate tables for each recording.
+
+Each table represents:
+- Rows: Minutes of the recording.
+- Columns: Camera units.
+- Values: Observed people counts.
+
+Missing test values were kept empty rather than filled during data preparation. This helped preserve the distinction between observed data and values that needed to be predicted.
+
+The models were trained using the available training recordings, while test predictions were generated according to the information permitted for each gap type.
+
+## 3. Prediction Approaches
+
+### 3.1 Forecast
+
+For forecasting, the model uses the most recent 30 minutes of available information.
+
+The features include:
+- Last observed crowd count.
+- How long ago the last observation was recorded.
+- Recent averages over different time windows.
+- Short-term trends and variation in crowd counts.
+- General crowd activity across other cameras.
+- Current minute and prediction horizon.
+
+The target is the change between the logarithm of the future count and the logarithm of the latest observed count.
+
+A HistGradientBoostingRegressor was trained using an absolute-error loss function. Square-root weighting was also applied based on the latest observed count.
+
+This approach focuses on predicting how the crowd count changes rather than directly predicting the future count from scratch.
+
+### 3.2 Hidden
+
+For completely hidden cameras, the model relies on information from other visible cameras.
+
+The feature set includes:
+- Crowd counts from available peer cameras.
+- Log-transformed counts.
+- Rolling averages over 5, 15, and 31-minute windows.
+- The minute of the recording.
+
+Cameras hidden together were excluded from each other's features. This was important because two cameras covering the same location may become unavailable at the same time.
+
+A HistGradientBoostingRegressor was trained to estimate the hidden camera's crowd count. A 5-minute median smoothing step was then applied to reduce sudden fluctuations in predictions.
+
+Since the Hidden scenario allows the use of the full released recording, centered rolling windows were used.
+
+### 3.3 Hidden-Future
+
+Hidden-Future uses a similar idea to the Hidden approach, but with an important difference: only information available up to the current minute can be used.
+
+The model uses:
+- Historical values from visible cameras.
+- Trailing rolling averages.
+- The current minute.
+- The prediction horizon.
+
+Training examples were created using different starting minutes and future horizons from 1 to 15 minutes.
+
+A separate HistGradientBoostingRegressor was trained for this scenario.
+
+To respect the forecasting restriction, the test data was limited to the current minute before generating features. No future observations were used to make these predictions.
+
+### 3.4 Missing
+
+For temporary camera dropouts, the first step is to estimate the missing values using linear interpolation between the observations before and after the gap.
+
+However, a straight line may not represent actual crowd movement during the missing period.
+
+To improve this estimate, additional information from other cameras was used.
+
+The features include:
+- Linear interpolation between the gap boundaries.
+- Smoothed interpolation using nearby observations.
+- Position within the missing interval.
+- Total gap length.
+- The difference between other cameras' actual movement and their own interpolated trends.
+
+A HistGradientBoostingRegressor was trained to predict a correction to the smoothed interpolation rather than predicting the entire count directly.
+
+During validation, artificial gaps of 5–20 minutes were created in the training recordings. The original values were hidden before feature generation so that the model could be evaluated on data it had not seen.
+
+Both sides of a Missing gap were used because this scenario permits information before and after the gap.
+
+## 4. Model Validation
+
+The models were evaluated using a leave-one-recording-out approach on two long training recordings.
+
+For each validation run:
+1. One recording was held out for evaluation.
+2. The models were trained using the remaining recordings.
+3. Predictions were generated for the held-out recording.
+4. Model errors were compared with the corresponding reference predictions.
+
+For the Missing scenario, artificial gaps were generated separately during validation.
+
+The evaluation used Mean Absolute Error (MAE).
+
+Each scenario's ratio was calculated as:
+
+**Model MAE / Reference MAE**
+
+A lower ratio indicates better performance than the reference.
+
+The overall estimated score was calculated as the mean of the four scenario ratios, giving each gap type equal weight.
+
+### Validation Results
+
+| Gap Type | Validation Ratio |
+|---|---:|
+| Forecast | 0.675 |
+| Hidden | 0.783 |
+| Hidden-Future | 0.740 |
+| Missing | 0.669 |
+| **Estimated Overall Score** | **0.7166** |
+
+These are validation estimates from the training recordings, not the official test score.
+
+## 5. Final Prediction and Submission
+
+After validation, the models were retrained using all available training recordings.
+
+Separate predictions were generated for each gap type and combined into one submission file.
+
+The final submission was checked to ensure that:
+- All expected IDs were included.
+- IDs were unique.
+- The row order matched the sample submission.
+- No missing or negative predictions remained.
+
+The final file contained 4,457 predictions across the four gap types.
+
+## 6. Challenges and Considerations
+
+Several challenges influenced the design of the solution:
+
+- Different gap types required different prediction strategies.
+- Some cameras were hidden together, so their information could not be used to predict one another.
+- Future observations had to be excluded when handling Forecast and Hidden-Future gaps.
+- Temporary dropouts required information from both sides of the missing interval.
+- The test set included cameras that were not present in the training data, making generalization an important consideration.
+
+The validation results provide an estimate of model performance, but they may not fully represent performance on unseen test recordings.
+
+---
+
+## 7. Final Result
+
+The submitted solution achieved a **public leaderboard score of 0.797**.
+
+The result was better than the earlier submission, which achieved 0.933.
+
+The project demonstrates the use of time-series features, cross-camera information, regression models, and scenario-specific strategies for estimating missing crowd-count data.
